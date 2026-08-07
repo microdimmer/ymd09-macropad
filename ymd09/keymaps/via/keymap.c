@@ -20,17 +20,32 @@ static bool jiggler_active = false; // флаг состояния джитте�
 // Магическое число, которое пишем в EEPROM после первой настройки, для определения первого включения после очистик EEPROM
 #define EECONFIG_INIT_MAGIC 0x55
 
+static uint32_t jiggle_callback(uint32_t trigger_time, void *cb_arg);
+
 void keyboard_post_init_user(void) {
     // Читаем пользовательский байт. Если он не равен магическому числу,
     // значит клавиатура только прошита или EEPROM сброшен — задаём настройки по умолчанию.
     if (eeconfig_read_user() != EECONFIG_INIT_MAGIC) {
         // Записываем в EEPROM бледно-жёлтый с яркостью 25
         rgb_matrix_sethsv(26, 143, 25);   // (hue, sat, val)
+        // Включаем режим Solid Color (номер 1) и саму подсветку – сохраняем в EEPROM
+        rgb_matrix_mode(1);
+        rgb_matrix_enable();
         // Сохраняем магическое число, чтобы больше не заходить сюда
         eeconfig_update_user(EECONFIG_INIT_MAGIC);
     }
-    // В любом случае выключаем подсветку при старте
-    rgb_matrix_disable_noeeprom();
+    // В противном случае ничего не делаем – настройки восстановятся из EEPROM автоматически
+
+    // ---- ЗАПУСК ДЖИТТЕРА ПО УМОЛЧАНИЮ ----
+    jiggle_token = defer_exec(300000, jiggle_callback, NULL); // первый вызов через 5 минут
+    jiggler_active = true;
+
+    // ---- ПРИНУДИТЕЛЬНО ВКЛЮЧАЕМ МАТРИЦУ, ЕСЛИ ОНА ВЫКЛЮЧЕНА (ЧТОБЫ ИНДИКАТОР ГОРЕЛ) ----
+    if (!rgb_matrix_is_enabled()) {
+        rgb_matrix_enable_noeeprom();          // включаем без записи в EEPROM
+        rgb_matrix_mode_noeeprom(1);           // режим Solid Color
+        rgb_matrix_sethsv_noeeprom(0, 0, 0);   // все светодиоды чёрные
+    }
 }
 
 // Функция, вызываемая по таймеру (раз в 5 минут)
@@ -57,17 +72,17 @@ bool process_record_user(uint16_t keycode, keyrecord_t *record) {
     // Переключение подсветки
    if (keycode == RGB_CYCLE && record->event.pressed) {
         if (!rgb_matrix_is_enabled()) {
-            // Подсветка выключена → включаем первый эффект
-            rgb_matrix_enable_noeeprom();
-            rgb_matrix_mode_noeeprom(0);
+            // Подсветка выключена → включаем первый эффект (Solid Color)
+            rgb_matrix_enable();
+            rgb_matrix_mode(1);
         } else {
             uint8_t cur_mode = rgb_matrix_get_mode();
             // Пытаемся переключиться на следующий режим
-            rgb_matrix_mode_noeeprom(cur_mode + 1);
+            rgb_matrix_mode(cur_mode + 1);
             // Если после этого режим остался прежним, мы были на последнем,
             // значит следующего нет – выключаем матрицу
             if (rgb_matrix_get_mode() == cur_mode) {
-                rgb_matrix_disable_noeeprom();
+                rgb_matrix_disable();
             }
         }
         return false;
